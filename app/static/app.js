@@ -1,7 +1,7 @@
 'use strict';
 // NIGHTLOOP - V1 browser prototype (v0.7): multi-window layout, task windows (World / Approach / Tower),
 // traffic drawing, settings, search, comms, conflict alerts.
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.7.1';
 
 const COLORS = { ai: '#39ff6a', vatsim: '#00d9ff', ivao: '#ffb300', real: '#ff3df2' };
 const NAMES = { ai: 'AI planes', vatsim: 'VATSIM', ivao: 'IVAO', real: 'Real world (ADS-B)' };
