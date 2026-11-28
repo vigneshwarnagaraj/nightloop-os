@@ -16,7 +16,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import urllib.parse
 from urllib.parse import parse_qs, urlparse
 
-APP, VERSION = "NIGHTLOOP", "1.6"
+APP, VERSION = "NIGHTLOOP", "1.7"
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(ROOT, "static")
 DATA = os.path.join(ROOT, "data")
@@ -28,7 +28,9 @@ os.makedirs(DATA, exist_ok=True)
 DEFAULT_CONFIG = {
     "port": 8080,
     "home": {"icao": "KORD", "lat": 41.9786, "lon": -87.9048},
-    "sources": {"ai": True, "vatsim": True, "ivao": True, "real": True},
+    "sources": {"ai": True, "vatsim": True, "ivao": True, "real": True},        # task windows (Ground, Tower, Approach, Center)
+    "world_sources": {"ai": True, "vatsim": True, "ivao": True, "real": True},  # World radar windows
+    "world_sweep": True,         # real-world traffic: scan the whole world when a World radar is zoomed out
     "ivao_api_key": "",
     "real_providers": {"airplanes.live": True, "adsb.lol": True, "adsb.fi": True, "freeflight": False},
     "freeflight_url": "http://localhost:8000",
@@ -321,6 +323,11 @@ def airport_brief(code, fallback=None):
 
 # ---------------------------------------------------------------- feeds
 
+def src_on(name):
+    """A feed runs when the task windows or the World radar use it."""
+    return bool(CFG["sources"].get(name, True) or CFG["world_sources"].get(name, True))
+
+
 class Feed:
     name = "feed"
     interval = 15
@@ -331,6 +338,7 @@ class Feed:
 
     def status(self):
         return {"name": self.name, "enabled": bool(CFG["sources"].get(self.name, True)),
+                "world": bool(CFG["world_sources"].get(self.name, True)),
                 "count": len(self.targets), "error": self.error, "note": self.note,
                 "age": round(time.time() - self.updated, 1) if self.updated else None,
                 "interval": self.interval}
@@ -341,7 +349,7 @@ class Feed:
     def run(self):
         while True:
             idle = self.name != "ai" and time.time() - VIEW["t"] > 60
-            if CFG["sources"].get(self.name, True) and not idle:
+            if src_on(self.name) and not idle:
                 try:
                     self.targets = [t for t in self.fetch() if t]
                     self.updated, self.error, self.backoff = time.time(), "", 0
@@ -455,11 +463,34 @@ def start_freeflight():
         return f"could not start: {e}"
 
 
+IATA_ICAO = {"AA": "AAL", "UA": "UAL", "DL": "DAL", "WN": "SWA", "B6": "JBU", "AS": "ASA", "AC": "ACA", "WS": "WJA",
+             "AM": "AMX", "BA": "BAW", "LH": "DLH", "AF": "AFR", "KL": "KLM", "IB": "IBE", "FR": "RYR", "U2": "EZY",
+             "TK": "THY", "EK": "UAE", "QR": "QTR", "EY": "ETD", "SQ": "SIA", "CX": "CPA", "JL": "JAL", "NH": "ANA",
+             "KE": "KAL", "CA": "CCA", "MU": "CES", "QF": "QFA", "NZ": "ANZ", "AI": "AIC", "6E": "IGO", "ET": "ETH",
+             "SA": "SAA", "LA": "LAN", "AD": "AZU", "G3": "GLO", "AV": "AVA", "SK": "SAS", "AY": "FIN", "TP": "TAP",
+             "NK": "NKS", "F9": "FFT", "HA": "HAL", "G4": "AAY", "VS": "VIR", "EI": "EIN", "LX": "SWR", "OS": "AUA",
+             "SN": "BEL", "LO": "LOT", "AZ": "ITY", "VY": "VLG", "W6": "WZZ", "SV": "SVA", "MS": "MSR", "CZ": "CSN",
+             "HU": "CHH", "OZ": "AAR", "BR": "EVA", "CI": "CAL", "TG": "THA", "MH": "MAS", "GA": "GIA", "PR": "PAL",
+             "VN": "HVN", "VA": "VOZ", "JQ": "JST", "UK": "VTI", "QP": "AKJ", "SG": "SEJ", "WY": "OMA", "GF": "GFA",
+             "KQ": "KQA", "MX": "MXY", "Y4": "VOI", "CM": "CMP", "AR": "ARG", "JJ": "TAM", "TS": "TSC",
+             "FX": "FDX", "5X": "UPS"}
+
+
+def icao_callsign(term):
+    """'UA123' -> 'UAL123' (flight number written with the 2-letter airline code)."""
+    m = re.match(r"^([A-Z0-9]{2})(\d{1,4}[A-Z]?)$", term)
+    if m and m.group(1) in IATA_ICAO:
+        return IATA_ICAO[m.group(1)] + m.group(2)
+    return None
+
+
 class RealFeed(Feed):
-    """Real-world ADS-B. Enabled providers take turns (one request every 4 s in total). Each request covers 250 NM
-    around the view centre. Aircraft are cached for 90 s so counts do not drop while panning. A provider answering
-    HTTP 429 (rate limited) rests 2 minutes. FreeFlight (local aggregator) also provides a worldwide snapshot when
-    you zoom out."""
+    """Real-world ADS-B. Enabled providers take turns. Each request covers 250 NM around a point:
+    - the centres of the open task windows (every few seconds),
+    - when a World radar is zoomed out: a sweep over a few hundred areas covering every busy region of the world
+      (whole world refreshed every few minutes; between refreshes the screen moves aircraft on by dead reckoning),
+    - flights you search for or track, anywhere in the world (callsign / registration / transponder code).
+    A provider answering HTTP 429 (rate limited) rests 2 minutes."""
     name, interval = "real", 4
     PROVIDERS = {
         "airplanes.live": "https://api.airplanes.live/v2/point/{lat:.2f}/{lon:.2f}/250",
@@ -467,17 +498,34 @@ class RealFeed(Feed):
         "adsb.fi": "https://opendata.adsb.fi/api/v2/lat/{lat:.2f}/lon/{lon:.2f}/dist/250",
         "freeflight": "{base}/v2/point/{lat:.2f}/{lon:.2f}/250",
     }
+    LOOKUP = {   # one aircraft anywhere: kind -> url per provider
+        "adsb.lol": {"callsign": "https://api.adsb.lol/v2/callsign/{q}", "reg": "https://api.adsb.lol/v2/reg/{q}",
+                     "hex": "https://api.adsb.lol/v2/hex/{q}"},
+        "airplanes.live": {"callsign": "https://api.airplanes.live/v2/callsign/{q}", "reg": "https://api.airplanes.live/v2/reg/{q}",
+                           "hex": "https://api.airplanes.live/v2/hex/{q}"},
+        "adsb.fi": {"callsign": "https://opendata.adsb.fi/api/v2/callsign/{q}", "reg": "https://opendata.adsb.fi/api/v2/registration/{q}",
+                    "hex": "https://opendata.adsb.fi/api/v2/hex/{q}"},
+    }
+    KEEP_LOCAL, KEEP_WORLD = 90, 600
 
     def __init__(self):
         super().__init__()
         self.cache, self.cool, self.turn, self.world_t = {}, {}, 0, 0.0
         self.pstat = {}
+        self.tiles, self.tile_i, self.tile_seen = [], 0, {}
+        self.tracked = {}            # target id -> callsign, followed anywhere in the world
+        self.track_t = 0.0
+        self.lock = threading.Lock()
 
     def status(self):
         s = super().status()
         s["providers"] = {p: dict(self.pstat.get(p, {}), enabled=bool(CFG["real_providers"].get(p)),
                                   cooling=max(0, int(self.cool.get(p, 0) - time.time())))
                           for p in self.PROVIDERS}
+        s["tracked"] = list(self.tracked.values())
+        if self.tiles:
+            now = time.time()
+            s["sweep"] = {"areas": len(self.tiles), "fresh": sum(1 for t in self.tile_seen.values() if now - t < self.KEEP_WORLD)}
         return s
 
     def _get(self, prov, url):
@@ -487,6 +535,8 @@ class RealFeed(Feed):
             self.pstat[prov] = {"ok": True, "last": time.strftime("%H:%M:%S"), "ms": int((time.time() - t1) * 1000), "msg": ""}
             return d
         except urllib.error.HTTPError as e:
+            if e.code == 404:            # lookups: "not found" is a normal answer
+                return {"ac": []}
             if e.code == 429:
                 self.cool[prov] = time.time() + 120
             self.pstat[prov] = {"ok": False, "last": time.strftime("%H:%M:%S"), "msg": f"HTTP {e.code}" + (" (rate limited, resting 2 min)" if e.code == 429 else "")}
@@ -495,20 +545,97 @@ class RealFeed(Feed):
             self.pstat[prov] = {"ok": False, "last": time.strftime("%H:%M:%S"), "msg": str(e)[:80]}
         return None
 
+    def build_tiles(self):
+        """Query points ~330 NM apart over every area with a large airport within 280 NM,
+        plus the oceanic routes (North Atlantic, North Pacific)."""
+        if self.tiles or not AP_STATE["ready"]:
+            return
+        cells = {}
+        for a in AIRPORTS:
+            if a["type"] == "large_airport":
+                cells.setdefault((int(a["lat"] // 5), int(a["lon"] // 5)), []).append(a)
+        tiles, row, lat = [], 0, -56.0
+        while lat <= 74:
+            step = 5.5 / max(math.cos(math.radians(lat)), 0.2)
+            lon = -180.0 + (step / 2 if row % 2 else 0)
+            while lon < 180:
+                ci, cj = int(lat // 5), int(lon // 5)
+                ok = any(dist_nm(lat, lon, a["lat"], a["lon"]) < 280
+                         for di in (-1, 0, 1) for dj in range(-3, 4) for a in cells.get((ci + di, cj + dj), ()))
+                ocean = (40 <= lat <= 62 and -60 <= lon <= -10) or (35 <= lat <= 58 and (lon >= 150 or lon <= -130))
+                if ok or ocean:
+                    tiles.append((round(lat, 2), round(lon, 2)))
+                lon += step
+            lat += 5.5
+            row += 1
+        self.tiles = tiles
+        log(f"Real-world traffic: the world sweep covers {len(tiles)} areas")
+
+    def world_mode(self):
+        return bool(CFG.get("world_sweep", True) and CFG["world_sources"].get("real", True) and VIEW.get("world")
+                    and time.time() - VIEW["t"] < 30)
+
+    def next_tile(self):
+        """Next sweep area: areas inside the World radar window first, then the rest of the world."""
+        box, n, now = VIEW.get("world_box"), len(self.tiles), time.time()
+        best = None
+        for k in range(n):
+            i = (self.tile_i + k) % n
+            la, lo = self.tiles[i]
+            age = now - self.tile_seen.get(i, 0)
+            inside = box and box[0] - 4 <= la <= box[2] + 4 and in_lon(lo, box[1] - 6, box[3] + 6)
+            if inside and age > 60:
+                best = i
+                break
+            if best is None and age > 150:
+                best = i
+        if best is None:
+            best = self.tile_i % n
+        self.tile_i = best + 1
+        return best
+
+    def lookup(self, kind, q):
+        """Ask the providers for a callsign / registration / hex anywhere in the world."""
+        now = time.time()
+        for prov in [p for p in self.LOOKUP if CFG["real_providers"].get(p)]:
+            if self.cool.get(prov, 0) > now:
+                continue
+            d = self._get(prov, self.LOOKUP[prov][kind].format(q=urllib.parse.quote(q, safe=",")))
+            if d is None:
+                continue
+            ts = parse_adsb(d, time.time())
+            with self.lock:
+                for t in ts:
+                    t["sweep"] = True
+                    self.cache[t["id"]] = t
+            self.targets = self._prune(time.time())
+            return ts
+        return []
+
     def fetch(self):
         now = time.time()
         enabled = [p for p in self.PROVIDERS if CFG["real_providers"].get(p)]
         if not enabled:
             self.note = "No real-world provider selected"
             return self._prune(now)
+        world = self.world_mode()
+        self.interval = 1.5 if world else 4
+        if self.tracked and now - self.track_t > 8:                 # flights you track: refreshed wherever they are
+            self.track_t = now
+            self.lookup("hex", ",".join(i[5:] for i in list(self.tracked)[:20]))
+            self.note = "Tracking " + ", ".join(self.tracked.values())
+            return self._prune(time.time())
         base = CFG.get("freeflight_url", "http://localhost:8000").rstrip("/")
         if "freeflight" in enabled and VIEW["z"] < 5 and now - self.world_t > 30 and self.cool.get("freeflight", 0) <= now:
             self.world_t = now
             d = self._get("freeflight", base + "/v1/flights/world")
             if d is not None:
                 n = 0
-                for t in parse_adsb(d, time.time()):
-                    self.cache[t["id"]] = t; n += 1
+                with self.lock:
+                    for t in parse_adsb(d, time.time()):
+                        t["sweep"] = True
+                        self.cache[t["id"]] = t
+                        n += 1
                 self.note = f"World snapshot from FreeFlight: {n} aircraft"
                 return self._prune(time.time())
         ready = [p for p in enabled if self.cool.get(p, 0) <= now]
@@ -517,19 +644,69 @@ class RealFeed(Feed):
             return self._prune(now)
         prov = ready[self.turn % len(ready)]
         self.turn += 1
-        cs_ = VIEW.get("centers") or [(VIEW["lat"], VIEW["lon"])]
-        clat, clon = cs_[(self.turn // max(1, len(ready))) % len(cs_)]
-        lat, lon = round(clat * 2) / 2, round(clon * 2) / 2
+        task_centres = VIEW.get("task_centers") or []
+        if world:
+            self.build_tiles()
+        sweep = bool(world and self.tiles and (not task_centres or self.turn % 3 != 0))
+        if sweep and len(ready) > 1:
+            return self.sweep_parallel([p for p in ready if p != "freeflight"] or ready, base)
+        if sweep:
+            ti = self.next_tile()
+            lat, lon = self.tiles[ti]
+        else:
+            cs_ = task_centres or VIEW.get("centers") or [(VIEW["lat"], VIEW["lon"])]
+            clat, clon = cs_[(self.turn // max(1, len(ready))) % len(cs_)]
+            lat, lon = round(clat * 2) / 2, round(clon * 2) / 2
         d = self._get(prov, self.PROVIDERS[prov].format(lat=lat, lon=lon, base=base))
         if d is not None:
-            for t in parse_adsb(d, time.time()):
-                self.cache[t["id"]] = t
-            self.note = f"Last query: {prov}, 250 NM around {lat:.1f}, {lon:.1f}"
+            with self.lock:
+                for t in parse_adsb(d, time.time()):
+                    t["sweep"] = sweep
+                    self.cache[t["id"]] = t
+            if sweep:
+                self.tile_seen[ti] = time.time()
+                fresh = sum(1 for v in self.tile_seen.values() if time.time() - v < self.KEEP_WORLD)
+                self.note = f"World sweep: {fresh} of {len(self.tiles)} areas loaded ({prov})"
+            else:
+                self.note = f"Last query: {prov}, 250 NM around {lat:.1f}, {lon:.1f}"
+        return self._prune(time.time())
+
+    def sweep_parallel(self, provs, base):
+        """World sweep: every ready provider loads a different area at the same time (about 2 areas a second)."""
+        jobs = []
+        for prov in provs[:3]:
+            ti = self.next_tile()
+            jobs.append((prov, ti))
+
+        def one(prov, ti):
+            lat, lon = self.tiles[ti]
+            d = self._get(prov, self.PROVIDERS[prov].format(lat=lat, lon=lon, base=base))
+            if d is None:
+                return
+            ts = parse_adsb(d, time.time())
+            with self.lock:
+                for t in ts:
+                    t["sweep"] = True
+                    self.cache[t["id"]] = t
+                self.tile_seen[ti] = time.time()
+        th = [threading.Thread(target=one, args=j, daemon=True) for j in jobs]
+        for t in th:
+            t.start()
+        for t in th:
+            t.join(16)
+        fresh = sum(1 for v in self.tile_seen.values() if time.time() - v < self.KEEP_WORLD)
+        self.note = f"World sweep: {fresh} of {len(self.tiles)} areas loaded ({', '.join(p for p, _ in jobs)})"
         return self._prune(time.time())
 
     def _prune(self, now):
-        self.cache = {k: v for k, v in self.cache.items() if now - v["ts"] < 90}
-        return list(self.cache.values())
+        with self.lock:
+            keep = {}
+            for k, v in self.cache.items():
+                age = now - v["ts"]
+                if age < self.KEEP_LOCAL or (k in self.tracked and age < 600) or (v.get("sweep") and age < self.KEEP_WORLD):
+                    keep[k] = v
+            self.cache = keep
+            return list(keep.values())
 
 
 # ---------------------------------------------------------------- worldwide AI traffic
@@ -3638,34 +3815,75 @@ def parse_box(q):
 
 
 def api_traffic(q):
-    """Aircraft inside any of the requested view boxes. b = 's,w,n,e,z|s,w,n,e,z|...' (one per window)."""
+    """Aircraft inside any of the requested view boxes. b = 's,w,n,e,z|s,w,n,e,z|...' (one per window),
+    k = 'w,t,...' marks World radar windows (w) and task windows (t): each has its own traffic source choice."""
     boxes = []
-    for part in (q.get("b") or "").split("|"):
+    kinds = (q.get("k") or "").split(",")
+    for i, part in enumerate((q.get("b") or "").split("|")):
         v = [num(x, None) for x in part.split(",")]
         if len(v) == 5 and None not in v:
-            boxes.append(tuple(v))
+            boxes.append(tuple(v) + ((kinds[i] if i < len(kinds) and kinds[i] in ("w", "t") else "t"),))
     if not boxes:
-        boxes = [parse_box(q)]
-    centers = []
-    for s_, w, n, e, z in boxes:
+        boxes = [parse_box(q) + ("t",)]
+    centers, tcent = [], []
+    for s_, w, n, e, z, k in boxes:
         clat = (s_ + n) / 2
         clon = (w + e) / 2 if w <= e else ((w + e + 360) / 2 + 180) % 360 - 180
         centers.append((clat, clon))
-    VIEW.update(t=time.time(), lat=centers[0][0], lon=centers[0][1], z=min(b[4] for b in boxes), centers=centers)
+        if k == "t" or z >= 6:
+            tcent.append((clat, clon))
+    wb = [b_ for b_ in boxes if b_[5] == "w" and b_[4] < 6]
+    VIEW.update(t=time.time(), lat=centers[0][0], lon=centers[0][1], z=min(b_[4] for b_ in boxes), centers=centers,
+                task_centers=tcent, world=bool(wb), world_box=wb[0][:4] if wb else None)
     now, out = time.time(), []
+    real = FEEDS[3]
     for f in FEEDS:
-        if not CFG["sources"].get(f.name, True):
+        on_t, on_w = bool(CFG["sources"].get(f.name, True)), bool(CFG["world_sources"].get(f.name, True))
+        if not (on_t or on_w):
             continue
         for t in f.targets:
             la, lo = t["lat"], t["lon"]
-            if any(s_ <= la <= n and in_lon(lo, w, e) for s_, w, n, e, _ in boxes):
+            trk = t["id"] in real.tracked
+            if trk or any(s_ <= la <= n and in_lon(lo, w, e) and (on_w if k == "w" else on_t) for s_, w, n, e, _, k in boxes):
                 d = dict(t)
                 d["age"] = round(max(0.0, now - t["ts"]), 1)
+                d["sw"], d["st"] = on_w, on_t
+                if trk:
+                    d["tracked"] = True
                 out.append(d)
-    return {"targets": out[:15000], "feeds": [f.status() for f in FEEDS], "home": CFG["home"],
+    return {"targets": out[:20000], "feeds": [f.status() for f in FEEDS], "home": CFG["home"],
             "ai": {"count": CFG.get("ai_flights", 300), "paused": bool(AI.paused_at), "paused_at": AI.paused_at,
                    "home_share": CFG.get("ai_home_share", 0.1)},
+            "space": SPACE if time.time() - SPACE.get("t", 0) < 20 else None,
+            "world_sweep": CFG.get("world_sweep", True),
             "server_time": now, "version": VERSION}
+
+
+SPACE = {}      # launch shared by the Space window (rocket position, hazard area) so every window can draw it
+
+
+def set_space(body):
+    SPACE.clear()
+    if body.get("active"):
+        SPACE.update({k: body.get(k) for k in ("site", "hazard", "rocket", "phase", "name", "track") if k in body})
+        SPACE["t"] = time.time()
+    return {"ok": True}, 200
+
+
+def track(body):
+    """Follow a real-world flight anywhere in the world (on = true / false)."""
+    real = FEEDS[3]
+    id_ = str(body.get("id", ""))
+    if not id_.startswith("real-"):
+        return {"error": "Only real-world flights can be tracked this way"}, 400
+    if body.get("on", True):
+        t = find_target(id_)
+        real.tracked[id_] = ((t or {}).get("callsign") or body.get("callsign") or id_[5:]).strip()
+        real.track_t = 0
+        real.wake.set()
+    else:
+        real.tracked.pop(id_, None)
+    return {"tracked": list(real.tracked)}, 200
 
 
 def api_airports(q):
@@ -3760,7 +3978,7 @@ def api_search(q):
     if kind in ("all", "flights"):
         exact, part = [], []
         for f in FEEDS:
-            if not CFG["sources"].get(f.name, True):
+            if not src_on(f.name):
                 continue
             for t in f.targets:
                 cs = t["callsign"].upper()
@@ -3770,6 +3988,8 @@ def api_search(q):
                     row = {k: t.get(k) for k in ("id", "source", "callsign", "type", "lat", "lon", "dep", "arr", "alt", "gs", "ground")}
                     (exact if cs.startswith(term) else part).append(row)
         ac = (exact + part)[:20 if kind == "flights" else 8]
+        if q.get("world") == "1" and src_on("real") and re.match(r"^[A-Z0-9-]{3,8}$", term):
+            ac = world_lookup(term, ac)
     aps, seen = [], set()
     if kind in ("all", "airports"):
         exact = AP_INDEX.get(term)
@@ -3786,8 +4006,39 @@ def api_search(q):
     return {"aircraft": ac, "airports": [{k: a[k] for k in ("code", "name", "city", "lat", "lon", "type")} for a in aps]}
 
 
+WORLD_LOOK = {}
+
+
+def world_lookup(term, ac):
+    """Find real flights anywhere in the world by callsign (UAL123 or UA123), registration (N12345, G-EUPT) or
+    transponder hex code, through the real-world providers. Answers are kept for a minute."""
+    real = FEEDS[3]
+    c = WORLD_LOOK.get(term)
+    if c and time.time() - c[0] < 60:
+        found = c[1]
+    else:
+        found, tries = [], [("callsign", term)]
+        alt = icao_callsign(term)
+        if alt:
+            tries.insert(0, ("callsign", alt))
+        if "-" in term or (term[:1] == "N" and term[1:2].isdigit()) or not term[-1:].isdigit():
+            tries.append(("reg", term))
+        if re.match(r"^[0-9A-F]{6}$", term):
+            tries.append(("hex", term.lower()))
+        for kind_, qq in tries:
+            found = real.lookup(kind_, qq)
+            if found:
+                break
+        WORLD_LOOK[term] = (time.time(), found)
+    seen = {a["id"] for a in ac}
+    rows = [dict({k: t.get(k) for k in ("id", "source", "callsign", "type", "lat", "lon", "dep", "arr", "alt", "gs", "ground", "reg")}, world=True)
+            for t in found if t["id"] not in seen]
+    return rows + ac
+
+
 def public_config():
-    return {"home": CFG["home"], "sources": CFG["sources"], "real_providers": CFG["real_providers"],
+    return {"home": CFG["home"], "sources": CFG["sources"], "world_sources": CFG["world_sources"],
+            "world_sweep": CFG.get("world_sweep", True), "real_providers": CFG["real_providers"],
             "ivao_key_set": bool(CFG.get("ivao_api_key", "").strip()), "airports_ready": AP_STATE["ready"],
             "ai_flights": CFG.get("ai_flights", 300), "version": VERSION,
             "freeflight_installed": bool(freeflight_exe())}
@@ -3807,12 +4058,20 @@ def set_home(body):
 
 
 def set_source(body):
+    if "world_sweep" in body:
+        CFG["world_sweep"] = bool(body.get("world_sweep"))
+        save_config()
+        return public_config(), 200
     name = body.get("name")
-    if name not in CFG["sources"]:
+    key = "world_sources" if body.get("scope") == "world" else "sources"
+    if name not in CFG[key]:
         return {"error": "unknown source"}, 400
-    CFG["sources"][name] = bool(body.get("enabled"))
+    CFG[key][name] = bool(body.get("enabled"))
     save_config()
-    log(f"Source {name} {'on' if CFG['sources'][name] else 'off'}")
+    for f in FEEDS:
+        if f.name == name:
+            f.wake.set()
+    log(f"Source {name} {'on' if CFG[key][name] else 'off'} for {'the World radar' if key == 'world_sources' else 'task windows'}")
     return public_config(), 200
 
 
@@ -3925,7 +4184,7 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             return self.send_json({"error": "bad json"}, 400)
-        routes = {"/api/home": set_home, "/api/sources": set_source, "/api/providers": set_provider,
+        routes = {"/api/home": set_home, "/api/sources": set_source, "/api/track": track, "/api/space": set_space, "/api/providers": set_provider,
                   "/api/ai": set_ai, "/api/refresh": lambda b: refresh_now(),
                   "/api/command": api_command, "/api/shadow": shadow, "/api/tower": set_tower, "/api/center": set_center,
                   "/api/ground": set_ground, "/api/voice": api_voice, "/api/positions": set_positions,

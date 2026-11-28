@@ -134,9 +134,12 @@ button.on { border-color: #ffb300; color: #ffb300; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .muted { color: var(--mut); font-size: 12px; margin-top: 6px; line-height: 1.4; }
 .aboutLogo { width: 180px; display: block; margin: 4px auto 8px; border-radius: 20px; }
-.feed { display: grid; grid-template-columns: 18px 12px 1fr auto; align-items: center; gap: 6px; margin: 7px 0; }
+.feed { display: grid; grid-template-columns: 18px 18px 12px 1fr auto; align-items: center; gap: 6px; margin: 7px 0; }
+.feedHd { font-size: 11px; color: var(--mut); margin-top: 6px; line-height: 1.4; }
+.cm .rbk { margin-left: 8px; font-size: 10px; color: #39ff6a; opacity: .8; border: 1px solid rgba(57,255,106,.35); border-radius: 8px; padding: 0 6px; cursor: help; }
+.res.wsearch { opacity: .7; }
 .sw { width: 10px; height: 10px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); }
-.fstat { grid-column: 3 / 5; font-size: 11px; color: var(--mut); margin-top: -3px; }
+.fstat { grid-column: 4 / 6; font-size: 11px; color: var(--mut); margin-top: -3px; }
 .fstat.err, .err { color: #ff7b72; }
 .cnt { font-variant-numeric: tabular-nums; color: #fff; }
 .prov { display: grid; grid-template-columns: 18px 1fr; gap: 2px 6px; margin: 5px 0; }
@@ -285,3 +288,29 @@ body.open #card { left: calc(var(--rail) + 350px); }
 .pane.guide { display: flex; flex-direction: column; background: #0b1016; }
 .pane.guide .gframe { flex: 1; border: 0; width: 100%; margin-top: 44px; background: #0b1016; }
 #learn .lhd span { display: flex; gap: 6px; align-items: center; }
+
+/* ---------- Space launch window ---------- */
+.pane.space { background: #04050c; }
+.pane.space .scv { position: absolute; left: 320px; top: 0; width: calc(100% - 320px); height: 100%; display: block; }
+.pane.space .shud { position: absolute; right: 10px; top: 10px; z-index: 5; background: rgba(6, 10, 20, .78); border: 1px solid #1f2a3d; border-radius: 10px;
+  padding: 8px 10px; font: 11px Consolas, "Courier New", monospace; color: #9fb4c8; min-width: 210px; pointer-events: none; }
+.pane.space .shud div { display: flex; justify-content: space-between; gap: 12px; line-height: 1.55; }
+.pane.space .shud b { color: #fff; font-weight: 600; }
+.pane.space .sside { position: absolute; left: 0; top: 0; bottom: 0; width: 320px; background: #0b1016; border-right: 1px solid #1a1f2b;
+  padding: 50px 12px 10px; overflow: auto; display: flex; flex-direction: column; font-size: 13px; }
+.pane.space .sside h3 { margin: 10px 0 6px; font-size: 12px; letter-spacing: 1px; color: #ff9a3c; }
+.pane.space .sside label { display: block; margin: 6px 0; }
+.pane.space .sside .sel { display: flex; flex-direction: column; gap: 3px; }
+.pane.space .sside select, .pane.space .sside input[type=number] { max-width: 100%; }
+.pane.space .sside .row { display: flex; align-items: center; gap: 6px; }
+.pane.space .crow { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; align-items: center; }
+.pane.space .crow button.on { background: #ff9a3c; color: #111; }
+.pane.space .big { font: 700 30px Consolas, monospace; color: #ffd54a; margin: 4px 0; }
+.pane.space .warnbox { background: rgba(255, 159, 26, .15); border: 1px solid #ff9f1a; color: #ffcf7a; padding: 6px 8px; border-radius: 8px; margin: 6px 0; }
+.pane.space .polls div { padding: 3px 0; font-size: 12px; }
+.pane.space .polls .go b { color: #39ff6a; } .pane.space .polls .nogo b { color: #ff7b72; } .pane.space .polls .nogo { color: #ffcfcb; }
+.pane.space .slog { flex: 1; min-height: 120px; overflow: auto; font: 11px Consolas, monospace; background: #070a10; border: 1px solid #1a1f2b; border-radius: 8px; padding: 6px; }
+.pane.space .sl { padding: 2px 0; color: #c9d4e2; } .pane.space .sl span { color: #6f7d90; margin-right: 6px; }
+.pane.space .sl.ok { color: #7dffa0; } .pane.space .sl.warn { color: #ffb38a; }
+.pane.space button.danger { border-color: #ff5a5a; color: #ff8f8f; }
+@media (max-width: 900px) { .pane.space .scv { left: 0; width: 100%; height: 55%; } .pane.space .sside { top: 55%; width: 100%; padding-top: 10px; } }

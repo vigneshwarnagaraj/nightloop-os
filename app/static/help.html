@@ -25,7 +25,8 @@ ol li,ul li{margin:4px 0}.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:c
 <h4>RADIO</h4><a href="#radio">Talking on the radio</a><a href="#alpha">Letters and numbers</a><a href="#units">Heights, headings, speeds</a>
 <h4>SAFETY</h4><a href="#sep">Separation rules</a><a href="#wake">Wake turbulence</a>
 <h4>POSITIONS</h4><a href="#delivery">Clearance Delivery</a><a href="#ground">Ground</a><a href="#tower">Tower</a><a href="#approach">Approach</a><a href="#center">Center</a>
-<h4>NIGHTLOOP</h4><a href="#cmds">Command reference</a><a href="#voice">Voice commands</a><a href="#screens">Screens and tools</a>
+<h4>NIGHTLOOP</h4><a href="#cmds">Command reference</a><a href="#voice">Voice commands</a><a href="#screens">Screens and tools</a><a href="#worldtrack">World traffic and tracking</a>
+<h4>SPACE</h4><a href="#space">Space launch: from pad to orbit</a><a href="#spaceatc">Launches and air traffic</a>
 <h4>PRACTICE</h4><a href="#lessons">Lessons 1-10</a><a href="#mistakes">Common mistakes</a><a href="#gloss">Glossary</a>
 </nav>
 <main>
@@ -173,7 +174,26 @@ ol li,ul li{margin:4px 0}.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:c
 <li><b>Hearing other positions:</b> when you work GND/TWR and open the APP or CTR window, you hear the AI controllers of those positions (Settings &gt; Voice).</li>
 <li><b>Data blocks:</b> callsign, then flight level (e.g. 350 = FL350), climb/descent arrow, speed/10, aircraft type; a third line shows your last instruction.</li>
 <li><b>Colours:</b> green AI (controllable), cyan VATSIM, amber IVAO, magenta real-world ADS-B (watch only; use <b>Shadow</b> to make a controllable copy).</li>
-<li><b>Settings &gt; Updates &gt; Update all data</b> downloads airports, maps and traffic again.</li></ul>
+<li><b>Settings &gt; Updates &gt; Update all data</b> downloads airports, maps and traffic again.</li>
+<li><b>Command log:</b> when a pilot reads back your instruction, a small green <b>read back</b> tag is added to your line (hover it to see the words) instead of a second line with the same text. You still hear the read-back. Settings &gt; Voice can show read-backs as separate lines again.</li></ul>
+
+<h2 id="worldtrack">World traffic and tracking real flights</h2>
+<p><b>Separate traffic for the World radar.</b> Settings &gt; Traffic has two boxes per source: the first for the task windows (Ground, Tower, Approach, Center), the second for the World radar. Example: real-world flights only on the World radar, AI planes only in your Tower and Ground windows.</p>
+<p><b>Real flights all over the world.</b> The free real-world networks answer only for a 250 NM circle at a time. When the World radar is zoomed out, NIGHTLOOP scans the whole world area by area (a few hundred areas, about two per second; the area you are looking at first). The world fills up within a few minutes and is refreshed continuously; between refreshes the planes keep moving on their last heading and speed. Settings &gt; Traffic shows how many areas are loaded.</p>
+<p><b>Find and track a real flight.</b> Type a flight number in the search box: <b>UAL123</b> or <b>UA123</b> (the 2-letter airline code works too), a registration such as <b>N12345</b> or <b>G-EUPT</b>, or a transponder code. After a moment NIGHTLOOP also asks the real-world networks, so flights anywhere in the world appear under <b>REAL FLIGHTS WORLDWIDE</b>. Pick one: the World radar flies to it. On its card press <b>Track this flight</b> - it is refreshed wherever it is and the World radar follows it. <b>Stop tracking</b> ends it.</p>
+
+<h2 id="space">Space launch: from the pad to orbit</h2>
+<p>NIGHTLOOP Space (rocket icon in the left bar) lets you run a launch like a launch controller and flight director.</p>
+<ol><li><b>Set-up:</b> choose a real spaceport, a rocket (light, medium or heavy class), the payload and the orbit height. The panel tells you if the rocket has enough speed for that orbit ("delta-v": orbit needs about 9.3 km/s including losses; launching east borrows up to 0.4 km/s from the Earth's spin).</li>
+<li><b>Countdown:</b> T-10 minutes. At T-2 minutes there is a built-in hold: <b>poll the team</b>. Range, Weather, Propulsion, Guidance, Airspace (ATC) and the Launch director each answer GO or NO-GO. All GO: resume the count. NO-GO: wait and poll again, or waive.</li>
+<li><b>Ascent:</b> ignition at T-3 s, liftoff at T-0, <b>Max-Q</b> (highest air pressure on the rocket, engines throttle down), <b>MECO</b> (first-stage engines off), stage separation, <b>SES-1</b> (second stage ignition), fairing separation above 110 km. The autopilot flies a gravity turn and then steers to reach the target height exactly when the speed is enough for orbit. Turn the autopilot off to fly pitch and throttle yourself.</li>
+<li><b>Orbit:</b> <b>SECO</b> (second-stage engine off). If the orbit is not round yet the rocket coasts up to the highest point and burns again (SES-2) to make it round. The screen shows <b>apoapsis</b> (highest point), <b>periapsis</b> (lowest point) and the time for one orbit (about 90 minutes at 300 km).</li>
+<li><b>Change orbit:</b> enter a new height - NIGHTLOOP flies a <b>Hohmann transfer</b>: one burn stretches the orbit, a second burn at the far point makes it round again.</li>
+<li><b>Return:</b> a de-orbit burn against the direction of travel lowers the orbit into the air; the capsule re-enters (plasma blackout), the parachutes open and it splashes down.</li></ol>
+<p>Use the time buttons to speed up waiting times (up to 1000x in orbit). Engine burns always run at 10x or slower so they stop at the right moment.</p>
+
+<h2 id="spaceatc">Launches and air traffic</h2>
+<p>Real launches close the airspace downrange. When you start a countdown, NIGHTLOOP draws the <b>launch hazard area</b> (red dashed area) on every radar window, with the pad and, after liftoff, the rocket and its ground track. The <b>Airspace (ATC)</b> console at the T-2 poll says NO-GO if aircraft are inside the area. As a controller you would vector your flights around it; as launch director you hold until it is clear.</p>
 
 <h2 id="lessons">Practice lessons</h2>
 <div class="box"><h3>Lesson 1 - Your first pushback and taxi</h3><p>You work: GND only. Open Ground. Push back the first plane, then Taxi. Watch it reach the runway and Tower (AI) take over.</p></div>

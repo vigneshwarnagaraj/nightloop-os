@@ -24,6 +24,7 @@
   <button class="rb task" data-kind="ground" title="Ground window (taxi)"><svg viewBox="0 0 24 24"><path d="M3 20h18M6 20V9l6-5 6 5v11"/><path d="M10 20v-5h4v5"/></svg></button>
   <button class="rb task" data-kind="tower" title="Tower window"><svg viewBox="0 0 24 24"><path d="M8 21h8M12 21V10M7 10h10l-1.5-5h-7zM5 5h14M12 5V3"/></svg></button>
   <button class="rb task" data-kind="center" title="Center window (enroute sector)"><svg viewBox="0 0 24 24"><path d="M4 7l5-3 6 3 5-3v13l-5 3-6-3-5 3z"/><path d="M9 4v13M15 7v13"/></svg></button>
+  <button class="rb task" data-kind="space" title="Space launch - build a rocket, launch it and fly it to orbit"><svg viewBox="0 0 24 24"><path d="M12 2c3 2.5 4.5 6 4.5 10.5L14.5 17h-5l-2-4.5C7.5 8 9 4.5 12 2z"/><circle cx="12" cy="9" r="1.8"/><path d="M9.5 17l-2 4M14.5 17l2 4M12 17v4"/></svg></button>
   <div class="grow"></div>
   <div class="rsep"></div>
   <button id="learnBtn" class="rb" title="Learn ATC - training guide"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M8 7h7M8 11h7"/></svg></button>
@@ -110,7 +111,10 @@
   </section>
 
   <section data-cat="traffic" class="box"><h2>Traffic sources</h2>
+    <div class="feedHd">1st box: show in the task windows (Ground, Tower, Approach, Center) · 2nd box: show in the World radar</div>
     <div id="feeds"></div>
+    <label><input type="checkbox" id="worldSweep" checked> Real flights all over the world when the World radar is zoomed out (scans the whole world area by area)</label>
+    <div class="muted" id="sweepSt"></div>
     <h3>Real-world providers</h3>
     <div id="providers"></div>
     <div id="provMsg" class="muted"></div>
@@ -168,6 +172,7 @@
     <div class="crow"><button id="ttsInstall" hidden>Install natural voices (about 200 MB download)</button></div>
     <label><input type="checkbox" data-opt="radioFx"> Radio effect (sounds like a real VHF radio)</label>
     <label><input type="checkbox" data-opt="hearAiWindows" checked> Hear the AI controllers of the windows you have open (e.g. APP, CTR)</label>
+    <label><input type="checkbox" data-opt="rbLines"> Show pilot read-backs as their own lines in the command log (normally added to your instruction as "read back")</label>
     <label><input type="checkbox" data-opt="speakAi"> Hear all AI controllers' calls</label>
     <div class="crow"><button id="voiceTest">Test pilot voice</button></div>
   </section>
@@ -255,6 +260,7 @@
 <script src="vendor/leaflet.js"></script>
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/leaflet-maplibre-gl.js"></script>
+<script src="space.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

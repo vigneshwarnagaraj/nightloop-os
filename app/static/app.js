@@ -1,12 +1,12 @@
 'use strict';
 // NIGHTLOOP - V1 browser prototype (v0.7): multi-window layout, task windows (World / Approach / Tower),
 // traffic drawing, settings, search, comms, conflict alerts.
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 
 const COLORS = { ai: '#39ff6a', vatsim: '#00d9ff', ivao: '#ffb300', real: '#ff3df2' };
 const NAMES = { ai: 'AI planes', vatsim: 'VATSIM', ivao: 'IVAO', real: 'Real world (ADS-B)' };
 const PROV_NAMES = { 'airplanes.live': 'airplanes.live', 'adsb.lol': 'adsb.lol', 'adsb.fi': 'adsb.fi', freeflight: 'FreeFlight API (local aggregator)' };
-const DR_CAP = { ai: 3, vatsim: 60, ivao: 60, real: 20 };
+const DR_CAP = { ai: 3, vatsim: 60, ivao: 60, real: 600 };
 const LIGHT_STYLES = new Set(['street', 'terrain', 'ofm-liberty', 'satellite']);
 const KINDS = {
   world: { title: 'WORLD RADAR', zone: 0 },
@@ -15,6 +15,7 @@ const KINDS = {
   center: { title: 'CENTER', zone: 200, zoom: 6.4, rings: 50, label: 'CENTER SECTOR' },
   ground: { title: 'GROUND', zone: 2.5, zoom: 14.3, rings: 1, label: 'GROUND AREA' },
   guide: { title: 'LEARN ATC', zone: 0 },
+  space: { title: 'SPACE LAUNCH', zone: 0 },
 };
 const chartKind = (k) => S.gndDiagram && (k === 'ground' || (k === 'tower' && S.twrChart));   // airport-chart windows
 const D2R = Math.PI / 180, R_NM = 3440.065;
@@ -258,7 +259,7 @@ class GuideView {
   applyStyle() {} fitMin() {} focusAirport() {} loadAirports() {} destroy() {}
   bounds() { return null; }
 }
-const makeView = (kind, el, idx) => (kind === 'guide' ? new GuideView(kind, el, idx) : new View(kind, el, idx));
+const makeView = (kind, el, idx) => (kind === 'guide' ? new GuideView(kind, el, idx) : kind === 'space' && window.SpaceView ? new window.SpaceView(kind, el, idx) : new View(kind, el, idx));
 // ---------- layout manager (1-4 windows) ----------
 function buildLayout() {
   views.forEach((v) => v.destroy());
@@ -401,6 +402,8 @@ function renderAi() {
   $('aiPause').classList.toggle('on', !!aiInfo.paused);
   $('aiState').textContent = aiInfo.paused ? `Paused since ${hhmm(aiInfo.paused_at)}` : 'Running on the real clock';
 }
+$('worldSweep').addEventListener('change', () => post('/api/sources', { world_sweep: $('worldSweep').checked }));
+fetch('/api/config').then((r) => r.json()).then((c) => { if (c && c.world_sweep === false) $('worldSweep').checked = false; }).catch(() => {});
 $('refreshBtn').addEventListener('click', async () => {
   $('refreshBtn').textContent = 'Refreshing...';
   try { await post('/api/refresh', {}); } catch (e) { /* ignore */ }
@@ -412,7 +415,12 @@ let searchTimer = null, results = [], hi = -1, scope = 'all';
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); $('search').focus(); $('search').select(); }
 });
-$('search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 200); });
+let worldTimer = null;
+$('search').addEventListener('input', () => {
+  clearTimeout(searchTimer); clearTimeout(worldTimer);
+  searchTimer = setTimeout(runSearch, 200);
+  worldTimer = setTimeout(() => runSearch(true), 900);      // then ask the real-world networks (whole world)
+});
 $('search').addEventListener('focus', () => { if ($('search').value.trim().length >= 2) runSearch(); });
 $('search').addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') { hi = Math.min(results.length - 1, hi + 1); paintResults(); e.preventDefault(); }
@@ -426,11 +434,14 @@ document.querySelectorAll('.scopes button').forEach((b) => b.addEventListener('m
   document.querySelectorAll('.scopes button').forEach((x) => x.classList.toggle('on', x === b));
   runSearch();
 }));
-async function runSearch() {
+async function runSearch(world) {
   const q = $('search').value.trim();
   if (q.length < 2) { $('results').hidden = true; return; }
+  if (world && (scope === 'airports' || q.length < 3)) return;
   try {
-    const d = await (await fetch(`/api/search?kind=${scope}&q=` + encodeURIComponent(q))).json();
+    if (world) $('resList').insertAdjacentHTML('beforeend', '<div class="res wsearch"><span class="muted">Searching real flights worldwide...</span></div>');
+    const d = await (await fetch(`/api/search?kind=${scope}&world=${world ? 1 : 0}&q=` + encodeURIComponent(q))).json();
+    if (q !== $('search').value.trim()) return;
     results = [...d.aircraft.map((a) => ({ kind: 'ac', ...a })), ...d.airports.map((a) => ({ kind: 'ap', ...a }))];
     hi = results.length ? 0 : -1;
     paintResults();
@@ -442,7 +453,7 @@ function paintResults() {
   if (!results.length) { box.innerHTML = '<div class="res"><span class="muted">No match</span></div>'; return; }
   let html = '', last = '';
   results.forEach((r, i) => {
-    const g = r.kind === 'ac' ? 'FLIGHTS' : 'AIRPORTS';
+    const g = r.kind === 'ac' ? (r.world ? 'REAL FLIGHTS WORLDWIDE' : 'FLIGHTS') : 'AIRPORTS';
     if (g !== last) { html += `<div class="rgroup">${g}</div>`; last = g; }
     html += r.kind === 'ac'
       ? `<div class="res${i === hi ? ' hi' : ''}" data-i="${i}"><i style="background:${COLORS[r.source]}"></i><b>${esc(r.callsign)}</b> ${esc(r.type || '')}<small>${esc(NAMES[r.source])}${r.dep || r.arr ? ' · ' + esc((r.dep || '?') + ' → ' + (r.arr || '?')) : ''}${r.ground ? ' · ground' : r.alt ? ' · ' + Math.round(r.alt / 100) * 100 + ' ft' : ''}</small></div>`
@@ -455,7 +466,14 @@ function mapForGoto() { return (focused && focused.kind === 'world' ? focused : 
 function pick(r) {
   $('results').hidden = true; $('search').blur();
   const v = mapForGoto();
-  if (r.kind === 'ac') { if (v.kind === 'world') v.map.flyTo([r.lat, r.lon], Math.max(v.map.getZoom(), 7), { duration: 1.2 }); selAirport = null; selectTarget(r.id); }
+  if (r.kind === 'ac') {
+    if (r.world && !tgts.has(r.id)) tgts.set(r.id, { ...r, track: 0, vs: 0, trail: [], rx: performance.now() / 1000, sw: true, st: true, alt: r.alt || 0, gs: r.gs || 0 });
+    const wv = views.find((x) => x.kind === 'world');
+    if (r.world && !wv) { openTask('world'); setTimeout(() => pick(r), 300); return; }
+    const mv = r.world ? wv : v;
+    if (mv.kind === 'world') mv.map.flyTo([r.lat, r.lon], Math.max(mv.map.getZoom(), 7), { duration: 1.2 });
+    selAirport = null; selectTarget(r.id);
+  }
   else if (v.kind === 'world') { v.map.flyTo([r.lat, r.lon], 10, { duration: 1.2 }); selected = null; route = null; selAirport = { ...r, elev: '', type: r.type || '' }; renderCard(); }
   else setHomeAirport(r.code);
 }
@@ -465,20 +483,23 @@ const feedEls = {}, provEls = {};
 function renderFeeds(feeds) {
   const st = { ai: 'stAi', vatsim: 'stVatsim', ivao: 'stIvao', real: 'stReal' };
   for (const f of feeds) {
-    if (st[f.name]) $(st[f.name]).textContent = f.enabled ? f.count.toLocaleString() : 'off';
+    if (st[f.name]) $(st[f.name]).textContent = (f.enabled || f.world !== false) ? f.count.toLocaleString() : 'off';
     let el = feedEls[f.name];
     if (!el) {
       const box = document.createElement('div');
       box.className = 'feed';
-      box.innerHTML = `<input type="checkbox"><span class="sw" style="background:${COLORS[f.name]}"></span><span>${NAMES[f.name] || f.name}</span><span class="cnt"></span><span class="fstat"></span>`;
+      box.innerHTML = `<input type="checkbox" class="ft" title="Show in the task windows (Ground, Tower, Approach, Center)"><input type="checkbox" class="fw" title="Show in the World radar"><span class="sw" style="background:${COLORS[f.name]}"></span><span>${NAMES[f.name] || f.name}</span><span class="cnt"></span><span class="fstat"></span>`;
       $('feeds').appendChild(box);
-      el = feedEls[f.name] = { cb: box.querySelector('input'), cnt: box.querySelector('.cnt'), st: box.querySelector('.fstat') };
+      el = feedEls[f.name] = { cb: box.querySelector('.ft'), cw: box.querySelector('.fw'), cnt: box.querySelector('.cnt'), st: box.querySelector('.fstat') };
       el.cb.addEventListener('change', () => post('/api/sources', { name: f.name, enabled: el.cb.checked }));
+      el.cw.addEventListener('change', () => post('/api/sources', { name: f.name, enabled: el.cw.checked, scope: 'world' }));
     }
-    el.cb.checked = f.enabled;
-    el.cnt.textContent = f.enabled ? f.count.toLocaleString() : 'off';
+    el.cb.checked = f.enabled; el.cw.checked = f.world !== false;
+    const on = f.enabled || f.world !== false;
+    el.cnt.textContent = on ? f.count.toLocaleString() : 'off';
+    if (f.sweep && $('sweepSt')) $('sweepSt').textContent = `${f.sweep.fresh} of ${f.sweep.areas} areas of the world loaded`;
     el.st.className = 'fstat' + (f.error ? ' err' : '');
-    el.st.textContent = !f.enabled ? 'Disabled' : f.error ? f.error : f.age == null ? 'Waiting for first update...' : `Updated ${Math.round(f.age)} s ago` + (f.note ? ` - ${f.note}` : '');
+    el.st.textContent = !on ? 'Disabled' : f.error ? f.error : f.age == null ? 'Waiting for first update...' : `Updated ${Math.round(f.age)} s ago` + (f.note ? ` - ${f.note}` : '');
     if (f.providers) renderProviders(f.providers);
   }
 }
@@ -504,8 +525,11 @@ let pollTimer = null;
 async function pollNow() {
   clearTimeout(pollTimer);
   try {
-    const b = views.map((v) => v.bounds()).filter(Boolean).map((x) => x.join(',')).join('|') || '0,0,0.01,0.01,10';
-    const d = await (await fetch('/api/traffic?b=' + encodeURIComponent(b))).json();
+    const vb = views.map((v) => [v, v.bounds()]).filter((x) => x[1]);
+    const b = vb.map((x) => x[1].join(',')).join('|') || '0,0,0.01,0.01,10';
+    const k = vb.map((x) => (x[0].kind === 'world' ? 'w' : 't')).join(',') || 't';
+    const d = await (await fetch('/api/traffic?b=' + encodeURIComponent(b) + '&k=' + k)).json();
+    spaceShared = d.space || null;
     const now = performance.now() / 1000, seen = new Set();
     for (const t of d.targets) {
       seen.add(t.id);
@@ -534,12 +558,37 @@ async function pollNow() {
     if (!inputsSet) { $('aiCount').value = d.ai.count; $('aiShare').value = Math.round(d.ai.home_share * 100); $('ver').textContent = `Version ${d.version} (browser prototype)`; inputsSet = true; }
     lastErr = '';
     hideBoot();
-    renderCard(); renderApproach();
+    renderCard(); renderApproach(); followTick();
   } catch (e) {
     console.error(e);
     lastErr = 'Server not reachable - is START_SIM.bat running?';
   }
   pollTimer = setTimeout(pollNow, parseInt(S.rate, 10) || 1000);
+}
+
+// ---------- follow a flight on the map (Track) ----------
+let followId = null, spaceShared = null;
+function followTick() {
+  if (!followId) return;
+  const t = tgts.get(followId);
+  if (!t) return;
+  const v = views.find((x) => x.kind === 'world');
+  if (!v) return;
+  const p = posNow(t, performance.now() / 1000);
+  v.map.panTo([p[0], near(p[1], v.map.getCenter().lng)], { animate: true, duration: 0.8 });
+}
+async function setTrack(t, on) {
+  const r = await fetch('/api/track', { method: 'POST', body: JSON.stringify({ id: t.id, on, callsign: t.callsign }) });
+  const d = await r.json();
+  if (!r.ok) { addLocal(d.error, 'err'); return; }
+  if (on) {
+    followId = t.id;
+    if (!views.some((v) => v.kind === 'world')) openTask('world');
+    const v = views.find((x) => x.kind === 'world');
+    if (v) v.map.flyTo([t.lat, t.lon], Math.max(v.map.getZoom(), 6), { duration: 1.2 });
+    addLocal(`Tracking ${t.callsign.trim()} anywhere in the world - the World radar follows it. Press Stop tracking on its card to end.`, 'event');
+  } else if (followId === t.id) followId = null;
+  t.tracked = on; renderControls(t); renderCard();
 }
 
 // ---------- geometry ----------
@@ -1019,7 +1068,9 @@ function drawView(v, now) {
   const scale = z < 3 ? 0.6 : z < 5 ? 0.75 : z < 7 ? 0.9 : z < 11 ? 1.05 : 1.25;
   let drawn = 0, selPos = null;
   ctx.font = 'bold 11px Consolas, "Courier New", monospace';
+  const isWorld = v.kind === 'world';
   for (const t of tgts.values()) {
+    if (t.id !== selected && !t.tracked && (isWorld ? t.sw === false : t.st === false)) continue;   // each window shows its own sources
     const p = posNow(t, now);
     if (t.id === selected) selPos = [t, p];
     const sp = pt(p[0], p[1]);
@@ -1067,7 +1118,36 @@ function drawView(v, now) {
     }
   }
   if (selPos && !(selPos[0].ground && (v.kind === 'ground' || v.kind === 'tower'))) drawRoute(selPos[0], selPos[1]);
+  drawSpaceOnMap(s, z, now);
   return drawn;
+}
+// launch hazard area, pad and rocket from the Space window, drawn on every map window
+function drawSpaceOnMap(s, z, now) {
+  const sp = spaceShared || (window.SPACE_LOCAL && window.SPACE_LOCAL());
+  if (!sp || !sp.site) return;
+  if (sp.hazard && sp.hazard.length > 2) {
+    ctx.beginPath();
+    sp.hazard.forEach((h, i) => { const q = pt(h[0], h[1]); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,70,90,0.10)'; ctx.fill();
+    ctx.setLineDash([8, 6]); ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(255,90,110,0.9)'; ctx.stroke(); ctx.setLineDash([]);
+    const c = pt(sp.hazard[0][0], sp.hazard[0][1]);
+    if (z >= 4) label('LAUNCH HAZARD AREA - ' + (sp.phase || ''), c.x + 8, c.y - 8, '#ff7a8a', 'rgba(0,0,0,0.9)');
+  }
+  const pad = pt(sp.site.lat, sp.site.lon);
+  ctx.fillStyle = '#ffd54a'; ctx.beginPath(); ctx.moveTo(pad.x, pad.y - 7); ctx.lineTo(pad.x + 6, pad.y + 5); ctx.lineTo(pad.x - 6, pad.y + 5); ctx.closePath(); ctx.fill();
+  if (z >= 3) label(sp.site.short || sp.site.name, pad.x + 9, pad.y + 4, '#ffd54a', 'rgba(0,0,0,0.9)');
+  if (sp.track && sp.track.length > 1) {
+    ctx.beginPath();
+    sp.track.forEach((h, i) => { const q = pt(h[0], h[1]); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,180,60,0.85)'; ctx.stroke();
+  }
+  if (sp.rocket) {
+    const r = pt(sp.rocket.lat, sp.rocket.lon), k = 6 + 2 * Math.sin(now * 6);
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(r.x, r.y, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ff9a3c'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(r.x, r.y, k, 0, Math.PI * 2); ctx.stroke();
+    label(`${sp.name || 'ROCKET'} ${Math.round(sp.rocket.alt_km)} km`, r.x + 12, r.y - 8, '#ffb35c', 'rgba(0,0,0,0.9)');
+  }
 }
 function draw() {
   const now = performance.now() / 1000;
@@ -1159,15 +1239,15 @@ function renderCard() {
     ['Squawk', t.squawk || '-'], ['Position', `${p[0].toFixed(4)}, ${wrap(p[1]).toFixed(4)}`], ['Data age', `${Math.round(performance.now() / 1000 - t.rx)} s`]];
   if (t.reg) rows.splice(2, 0, ['Registration', t.reg]);
   card.hidden = false;
-  const mode = t.gnd ? 'gnd-' + (t.gnd.st === 'clrd' ? 'clrd' : 'go') : 'air';
+  const mode = (t.gnd ? 'gnd-' + (t.gnd.st === 'clrd' ? 'clrd' : 'go') : 'air') + (t.tracked ? '-trk' : '');
   if ($('cardCtl').dataset.id !== t.id || $('cardCtl').dataset.mode !== mode) renderControls(t);
-  info.innerHTML = `<div class="ct"><span class="cs">${esc(t.callsign)}</span>${t.shadow ? '<span class="tag">SHADOW</span>' : ''}${t.ctl ? '<span class="tag">UNDER YOUR CONTROL</span>' : ''}` +
+  info.innerHTML = `<div class="ct"><span class="cs">${esc(t.callsign)}</span>${t.tracked ? '<span class="tag">TRACKING</span>' : ''}${t.shadow ? '<span class="tag">SHADOW</span>' : ''}${t.ctl ? '<span class="tag">UNDER YOUR CONTROL</span>' : ''}` +
     `<span><span class="chip" style="background:${COLORS[t.source]}">${NAMES[t.source]}</span> <button class="x" onclick="closeCard()">×</button></span></div>` +
     `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`).join('')}</table>` + routeHtml;
 }
 function renderControls(t) {
   const box = $('cardCtl');
-  box.dataset.id = t.id; box.dataset.mode = t.gnd ? 'gnd-' + (t.gnd.st === 'clrd' ? 'clrd' : 'go') : 'air';
+  box.dataset.id = t.id; box.dataset.mode = (t.gnd ? 'gnd-' + (t.gnd.st === 'clrd' ? 'clrd' : 'go') : 'air') + (t.tracked ? '-trk' : '');
   if (t.gnd) {
     const dep = !t.gnd.gate || t.gnd.st === 'gate' || t.gnd.st === 'push' || t.gnd.st === 'pushed' || (t.dep === (home && home.icao) && t.gnd.st !== 'exit' && t.gnd.st !== 'roll');
     box.innerHTML = `<div class="ctl"><h4>Ground</h4>
@@ -1194,8 +1274,12 @@ function renderControls(t) {
     return;
   }
   if (t.source !== 'ai') {
-    box.innerHTML = `<div class="ctl"><h4>Control</h4><div class="muted">${NAMES[t.source]} flights are flown by real pilots and can't be controlled. Shadow mode makes an AI copy at the same position, heading, altitude and speed that you can control.</div>` +
+    box.innerHTML = (t.source === 'real' ? `<div class="ctl"><h4>Track</h4><div class="muted">Follow this real flight anywhere in the world - it stays updated even far from your windows.</div>` +
+      `<div class="crow">${t.tracked || followId === t.id ? '<button id="trkOff">Stop tracking</button>' : '<button class="primary" id="trkOn">Track this flight</button>'}</div></div>` : '') +
+      `<div class="ctl"><h4>Control</h4><div class="muted">${NAMES[t.source]} flights are flown by real pilots and can't be controlled. Shadow mode makes an AI copy at the same position, heading, altitude and speed that you can control.</div>` +
       `<div class="crow"><button class="primary" id="shadowBtn">Shadow this flight</button></div></div>`;
+    if ($('trkOn')) $('trkOn').onclick = () => setTrack(t, true);
+    if ($('trkOff')) $('trkOff').onclick = () => setTrack(t, false);
     $('shadowBtn').onclick = async () => {
       const r = await fetch('/api/shadow', { method: 'POST', body: JSON.stringify({ id: t.id }) });
       const d = await r.json();
@@ -1241,14 +1325,24 @@ function renderControls(t) {
 
 // ---------- comms log + command line ----------
 let commsSeq = 0;
+let lastLine = null;
+const normRb = (x) => (x || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\b(cleared|and|maintain|to|for|the|runway|via)\b/g, ' ').replace(/\s+/g, ' ').trim();
 function addLine(m) {
   if (m.kind === 'ai' && !S.showAiComms) return;
+  // a pilot's read-back of the instruction just shown is added to that line (one entry instead of two)
+  if (!S.rbLines && m.kind === 'pilot' && lastLine && lastLine.id && lastLine.id === m.id && m.t - lastLine.t < 5 && lastLine.div.isConnected) {
+    const rb = document.createElement('span');
+    rb.className = 'rbk'; rb.title = `${m.who}: ${m.text}`; rb.textContent = '\u2713 read back';
+    lastLine.div.appendChild(rb); lastLine = null;
+    return;
+  }
   const log = $('clog'), div = document.createElement('div');
   div.className = 'cm ' + (m.kind || 'atc');
   div.innerHTML = `<span class="tm">${fmtTime(new Date(m.t * 1000), true)}</span><span class="who">${esc(m.who)}</span>${esc(m.text)}`;
   if (m.id) div.querySelector('.who').onclick = () => selectTarget(m.id);
   const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
   log.appendChild(div);
+  lastLine = (m.kind === 'atc' || m.kind === 'ai') && m.id ? { id: m.id, t: m.t, div } : null;
   while (log.children.length > 200) log.removeChild(log.firstChild);
   if (stick) log.scrollTop = log.scrollHeight;
 }
