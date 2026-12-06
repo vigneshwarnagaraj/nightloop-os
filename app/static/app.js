@@ -1,7 +1,7 @@
 'use strict';
 // NIGHTLOOP - V1 browser prototype (v0.7): multi-window layout, task windows (World / Approach / Tower),
 // traffic drawing, settings, search, comms, conflict alerts.
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.8';
 
 const COLORS = { ai: '#39ff6a', vatsim: '#00d9ff', ivao: '#ffb300', real: '#ff3df2' };
 const NAMES = { ai: 'AI planes', vatsim: 'VATSIM', ivao: 'IVAO', real: 'Real world (ADS-B)' };
@@ -1371,7 +1371,7 @@ $('cmdGo').onclick = () => { const v = $('cmd').value.trim(); if (v) { sendCmd(v
 $('cmd').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('cmdGo').click(); });
 $('cHelp').onclick = () => { $('chelp').hidden = !$('chelp').hidden; };
 $('cMin').onclick = () => $('comms').classList.toggle('min');
-addLocal('Welcome to NIGHTLOOP. Choose the positions you work at the top (GND TWR APP CTR) - AI controllers handle the rest. Open a task from the left bar; split the screen with the 1-4 window buttons. Hold the ` key (or the mic button) to talk. Press ? for commands.', 'event');
+addLocal('Welcome to NIGHTLOOP. Choose the positions you work at the top (GND TWR APP CTR) - AI controllers handle the rest. Open a task from the left bar; split the screen with the 1-4 window buttons. Hold the ` key (or the mic button) to talk. Press ? for commands, or the cap icon in the left bar for guided tutorials.', 'event');
 
 // ---------- conflict alerts (STCA) with ignore + warning window ----------
 const conflicts = new Map(), ignored = new Set();
@@ -1983,6 +1983,7 @@ $('learnBtn').onclick = (e) => {
 };
 $('learnSplit').onclick = () => { $('learn').hidden = true; if (S.layout < 2) setLayout(2); setPaneKind(views.length - 1, 'guide'); };
 $('learnClose').onclick = () => { $('learn').hidden = true; };
+if ($('tutBtn')) $('tutBtn').onclick = () => window.NL_TUT_MENU && window.NL_TUT_MENU();
 
 // ---------- weather (METAR) and ATIS ----------
 let WXD = null;
